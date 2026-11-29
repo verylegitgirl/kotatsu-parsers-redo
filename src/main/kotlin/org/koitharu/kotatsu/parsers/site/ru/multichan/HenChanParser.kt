@@ -82,7 +82,14 @@ internal class HenChanParser(context: MangaLoaderContext) : ChanParser(context, 
 		}
 
 		else -> {
-			super.buildUrl(offset, order, filter)
+			val url = super.buildUrl(offset, order, filter)
+			// The site mixes its games and videos into tag listings: this parameter
+			// is the site's own switch to show manga only
+			if (url.pathSegments.firstOrNull() == "tags") {
+				url.newBuilder().addQueryParameter("sort", "manga").build()
+			} else {
+				url
+			}
 		}
 	}
 }

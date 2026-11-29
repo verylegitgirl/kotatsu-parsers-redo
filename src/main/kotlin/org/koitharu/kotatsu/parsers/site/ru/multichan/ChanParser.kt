@@ -50,6 +50,11 @@ internal abstract class ChanParser(
 			val a = row.selectFirst("div.manga_row1")?.selectFirst("h2")?.selectFirst("a")
 				?: return@mapNotNull null
 			val href = a.attrAsRelativeUrl("href")
+			// A tag listing can include videos and games of the site: they have no chapters
+			// and cannot be opened as manga
+			if (href.startsWith("/games/") || href.startsWith("/video/")) {
+				return@mapNotNull null
+			}
 			val title = a.text().parseTitle()
 			val author = row.getElementsByAttributeValueStarting(
 				"href",
