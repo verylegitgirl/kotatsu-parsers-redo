@@ -1,6 +1,7 @@
 package org.koitharu.kotatsu.parsers.site.galleryadults.all
 
 import org.jsoup.internal.StringUtil
+import org.jsoup.nodes.Document
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
 import org.koitharu.kotatsu.parsers.MangaSourceParser
 import org.koitharu.kotatsu.parsers.model.*
@@ -15,17 +16,19 @@ internal class Hentai3(context: MangaLoaderContext) :
 	override val selectGallery = ".doujin "
 	override val selectGalleryLink = "a"
 	override val selectGalleryTitle = ".title"
+	override val selectTitle = "div.desc h1"
 	override val pathTagUrl = "/tags-popular/"
 	override val selectTags = "div.tag-listing-container"
 	override val selectTag = "div.tag-container:contains(Tags)"
 	override val selectAuthor = "div.tag-container:contains(Artists) .filter-elem a"
 	override val selectLanguageChapter = "div.tag-container:contains(Languages) a"
-	override val selectUrlChapter = "#main-cover a"
+	override val selectUrlChapter = "a.main-cover"
 	override val idImg = ".js-main-img"
 
 	override val filterCapabilities: MangaListFilterCapabilities
 		get() = super.filterCapabilities.copy(
 			isMultipleTagsSupported = true,
+			isOriginalLocaleSupported = true,
 		)
 
 	override val availableSortOrders: Set<SortOrder> = EnumSet.of(SortOrder.UPDATED, SortOrder.POPULARITY)
@@ -56,7 +59,7 @@ internal class Hentai3(context: MangaLoaderContext) :
 				}
 
 				else -> {
-					if (filter.tags.size > 1 || (filter.tags.isNotEmpty() && filter.locale != null)) {
+					if (filter.tags.size > 1 || (filter.tags.isNotEmpty() && (filter.locale != null || filter.originalLocale != null))) {
 						append("/search?q=")
 						append(buildQuery(filter.tags, filter.locale))
 						if (order == SortOrder.POPULARITY) {
@@ -64,13 +67,13 @@ internal class Hentai3(context: MangaLoaderContext) :
 						}
 						append("&page=")
 						append(page.toString())
-					} else if (filter.locale != null) {
-						append("/language/")
-						append(filter.locale.toLanguagePath())
-						append("/")
+					} else if (filter.locale != null || filter.originalLocale != null) {
+						append("/search?q=")
+						append(buildQuery(emptySet(), filter.locale ?: filter.originalLocale))
+						append("&page=")
 						append(page.toString())
 						if (order == SortOrder.POPULARITY) {
-							append("?sort=popular")
+							append("&sort=popular")
 						}
 					} else if (filter.tags.isNotEmpty()) {
 						filter.tags.oneOrThrowIfMany()?.let {
@@ -89,7 +92,22 @@ internal class Hentai3(context: MangaLoaderContext) :
 				}
 			}
 		}
-		return parseMangaList(webClient.httpGet(url).parseHtml())
+		val doc = webClient.httpGet(url).parseHtml()
+		if (filter.isEmpty()) {
+			// The home page has two blocks: popular (text-center) and newest.
+			// Keep only the one matching the selected sort order.
+			val selector = if (order == SortOrder.POPULARITY) {
+				".listing-container:not(.text-center)"
+			} else {
+				".listing-container.text-center"
+			}
+			doc.selectFirst(selector)?.remove()
+		}
+		return parseMangaList(doc)
+	}
+
+	override fun parseMangaList(doc: Document): List<Manga> {
+		return super.parseMangaList(doc).distinctBy { it.id }
 	}
 
 	override suspend fun getPageUrl(page: MangaPage): String {
@@ -100,9 +118,7 @@ internal class Hentai3(context: MangaLoaderContext) :
 	private fun buildQuery(tags: Collection<MangaTag>, language: Locale?): String {
 		val joiner = StringUtil.StringJoiner(" ")
 		tags.forEach { tag ->
-			joiner.add("tag:\"")
-			joiner.append(tag.key)
-			joiner.append("\"")
+			joiner.add(tag.key)
 		}
 		language?.let { lc ->
 			joiner.add("language:\"")
