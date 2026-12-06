@@ -59,7 +59,8 @@ internal class HentaiEnvy(context: MangaLoaderContext) :
 					append("&")
 				}
 
-				filter.tags.size > 1 || (filter.tags.isNotEmpty() && filter.locale != null) -> {
+				filter.tags.size > 1 || filter.tags.any { it.isTyped() } ||
+					(filter.tags.isNotEmpty() && filter.locale != null) -> {
 					append("/search/?key=")
 					append(buildSearchQuery(filter.tags, filter.locale))
 					append("&")
@@ -243,17 +244,20 @@ internal class HentaiEnvy(context: MangaLoaderContext) :
 		source = source,
 	)
 
+	private fun MangaTag.searchField(): String = when {
+		key.startsWith(CHARACTER_KEY_PREFIX) -> "character"
+		key.startsWith(PARODY_KEY_PREFIX) -> "parody"
+		key.startsWith(ARTIST_KEY_PREFIX) -> "artist"
+		key.startsWith(GROUP_KEY_PREFIX) -> "group"
+		else -> "tag"
+	}
+
+	private fun MangaTag.isTyped(): Boolean = searchField() != "tag"
+
 	private fun buildSearchQuery(tags: Collection<MangaTag>, language: Locale?): String = buildString {
 		tags.forEach { tag ->
-			val key = tag.key
-			val field = when {
-				key.startsWith(CHARACTER_KEY_PREFIX) -> "character"
-				key.startsWith(PARODY_KEY_PREFIX) -> "parody"
-				key.startsWith(ARTIST_KEY_PREFIX) -> "artist"
-				key.startsWith(GROUP_KEY_PREFIX) -> "group"
-				else -> "tag"
-			}
-			val value = if (field == "tag") key else key.substringAfter(':')
+			val field = tag.searchField()
+			val value = if (field == "tag") tag.key else tag.key.substringAfter(':')
 			if (isNotEmpty()) append("+")
 			append(field).append(":\"").append(value).append("\"")
 		}
