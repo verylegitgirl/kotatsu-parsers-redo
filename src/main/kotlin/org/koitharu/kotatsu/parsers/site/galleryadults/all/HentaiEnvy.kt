@@ -14,6 +14,15 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
+private const val CHARACTER_TAG_LABEL = "[character] "
+private const val PARODY_TAG_LABEL = "[parody] "
+private const val ARTIST_TAG_LABEL = "[artist] "
+private const val GROUP_TAG_LABEL = "[group] "
+private const val CHARACTER_KEY_PREFIX = "character:"
+private const val PARODY_KEY_PREFIX = "parody:"
+private const val ARTIST_KEY_PREFIX = "artist:"
+private const val GROUP_KEY_PREFIX = "group:"
+
 @MangaSourceParser("HENTAIENVY", "HentaiEnvy", type = ContentType.HENTAI)
 internal class HentaiEnvy(context: MangaLoaderContext) :
 	GalleryAdultsParser(context, MangaParserSource.HENTAIENVY, "hentaienvy.com", pageSize = 24) {
@@ -52,13 +61,7 @@ internal class HentaiEnvy(context: MangaLoaderContext) :
 
 				filter.tags.size > 1 || (filter.tags.isNotEmpty() && filter.locale != null) -> {
 					append("/search/?key=")
-					append(buildString {
-						filter.tags.joinTo(this, separator = "+") { it.key }
-						if (filter.locale != null) {
-							if (isNotEmpty()) append("+")
-							append(filter.locale.toLanguagePath())
-						}
-					}.urlEncoded())
+					append(buildSearchQuery(filter.tags, filter.locale))
 					append("&")
 				}
 
@@ -142,6 +145,25 @@ internal class HentaiEnvy(context: MangaLoaderContext) :
 		val doc = webClient.httpGet(manga.url.toAbsoluteUrl(domain)).parseHtml()
 		val details = doc.selectFirstOrThrow("article.hnv-gallery-page")
 		val metadata = details.selectFirst("div.hnv-gallery-metadata")
+
+		fun entityTags(label: String, type: String, path: String): Set<MangaTag> =
+			metadata?.entityGroup("$label:")
+				?.select("a.hnv-gallery-tag[href^=/$path/]")
+				?.mapToSet { a ->
+					val name = (a.selectFirst("span.hnv-gallery-tag__name")?.textOrNull()
+						?: a.attr("title")).toTitleCase()
+					MangaTag(
+						key = type + a.attr("href").removeSuffix("/").substringAfterLast('/'),
+						title = when (type) {
+							CHARACTER_KEY_PREFIX -> CHARACTER_TAG_LABEL
+							PARODY_KEY_PREFIX -> PARODY_TAG_LABEL
+							ARTIST_KEY_PREFIX -> ARTIST_TAG_LABEL
+							else -> GROUP_TAG_LABEL
+						} + name,
+						source = source,
+					)
+				}.orEmpty()
+
 		val tags = metadata?.entityGroup("Tags:")?.select("a.hnv-gallery-tag[href^=/tag/]")
 			?.mapToSet { parseEntityTag(it) }.orEmpty()
 		val authors = metadata?.entityGroup("Artists:")
@@ -158,10 +180,23 @@ internal class HentaiEnvy(context: MangaLoaderContext) :
 			?.takeIf { it.isNotBlank() }
 			?: doc.selectFirst("h1#gallery-title")?.textOrNull()
 			?: manga.title
+
+		val parodies = entityTags("Parodies", PARODY_KEY_PREFIX, "parody")
+		val artists = entityTags("Artists", ARTIST_KEY_PREFIX, "artist")
+		val groups = entityTags("Groups", GROUP_KEY_PREFIX, "group")
+
+		// The app shows these typed tags first; like NHentai they are not offered as filters.
+		// Characters are not listed in the gallery metadata, so they cannot be shown here.
+		val allTags = LinkedHashSet<MangaTag>(parodies.size + artists.size + groups.size + tags.size)
+		allTags.addAll(parodies)
+		allTags.addAll(artists)
+		allTags.addAll(groups)
+		allTags.addAll(tags)
+
 		return manga.copy(
 			title = fullTitle,
 			coverUrl = doc.selectFirst("div.hnv-gallery-cover img[src]")?.src() ?: manga.coverUrl,
-			tags = tags,
+			tags = allTags,
 			authors = authors,
 			chapters = listOf(
 				MangaChapter(
@@ -207,6 +242,26 @@ internal class HentaiEnvy(context: MangaLoaderContext) :
 			?: a.attr("title")).toTitleCase(),
 		source = source,
 	)
+
+	private fun buildSearchQuery(tags: Collection<MangaTag>, language: Locale?): String = buildString {
+		tags.forEach { tag ->
+			val key = tag.key
+			val field = when {
+				key.startsWith(CHARACTER_KEY_PREFIX) -> "character"
+				key.startsWith(PARODY_KEY_PREFIX) -> "parody"
+				key.startsWith(ARTIST_KEY_PREFIX) -> "artist"
+				key.startsWith(GROUP_KEY_PREFIX) -> "group"
+				else -> "tag"
+			}
+			val value = if (field == "tag") key else key.substringAfter(':')
+			if (isNotEmpty()) append("+")
+			append(field).append(":\"").append(value).append("\"")
+		}
+		language?.let { lc ->
+			if (isNotEmpty()) append(" ")
+			append(lc.toLanguagePath())
+		}
+	}
 
 	override fun Locale.toLanguagePath() = when (language) {
 		"ja" -> "japanese"
