@@ -31,7 +31,12 @@ internal class Hentai3(context: MangaLoaderContext) :
 			isOriginalLocaleSupported = true,
 		)
 
-	override val availableSortOrders: Set<SortOrder> = EnumSet.of(SortOrder.UPDATED, SortOrder.POPULARITY)
+	override val availableSortOrders: Set<SortOrder> = EnumSet.of(
+		SortOrder.UPDATED,
+		SortOrder.POPULARITY,
+		SortOrder.POPULARITY_TODAY,
+		SortOrder.POPULARITY_WEEK,
+	)
 
 	override suspend fun getFilterOptions() = super.getFilterOptions().copy(
 		availableLocales = setOf(
@@ -85,6 +90,15 @@ internal class Hentai3(context: MangaLoaderContext) :
 						if (order == SortOrder.POPULARITY) {
 							append("?sort=popular")
 						}
+					} else if (order in POPULAR_ORDERS) {
+						// The home page has only a five-item popular teaser, so use the
+						// paginated search with a broad query to get the real popularity list.
+						append("/search?q=")
+						append(POPULAR_QUERY)
+						append("&sort=")
+						append(getSortKey(order))
+						append("&page=")
+						append(page)
 					} else {
 						append("/")
 						append(page)
@@ -93,16 +107,31 @@ internal class Hentai3(context: MangaLoaderContext) :
 			}
 		}
 		val doc = webClient.httpGet(url).parseHtml()
-		if (filter.isEmpty()) {
-			// The home page has two blocks: a five-item popular teaser and the newest listing.
-			// The site has no paginated popularity list, so keep the full listing for both orders.
+		if (filter.isEmpty() && order !in POPULAR_ORDERS) {
+			// Drop the five-item popular teaser; the catalog below it is the actual listing.
 			dropPopularTeaser(doc)
 		}
 		return parseMangaList(doc)
 	}
 
 	override fun parseMangaList(doc: Document): List<Manga> {
-		return super.parseMangaList(doc).distinctBy { it.id }
+		val cards = doc.select(selectGallery)
+		return super.parseMangaList(doc)
+			.mapIndexed { index, manga ->
+				if (manga.title.isEmpty()) {
+					val rawTitle = cards.getOrNull(index)
+						?.selectFirst(selectGalleryTitle)
+						?.text()
+					if (!rawTitle.isNullOrBlank()) {
+						manga.copy(title = rawTitle)
+					} else {
+						manga
+					}
+				} else {
+					manga
+				}
+			}
+			.distinctBy { it.id }
 	}
 
 	private fun dropPopularTeaser(doc: Document) {
@@ -133,5 +162,22 @@ internal class Hentai3(context: MangaLoaderContext) :
 			joiner.append("\"")
 		}
 		return joiner.complete()
+	}
+
+	private companion object {
+		// A broad single-letter query makes the site's sort=popular search
+		// behave as a paginated catalog ordered by popularity.
+		const val POPULAR_QUERY = "a"
+		val POPULAR_ORDERS = setOf(
+			SortOrder.POPULARITY,
+			SortOrder.POPULARITY_TODAY,
+			SortOrder.POPULARITY_WEEK,
+		)
+
+		fun getSortKey(order: SortOrder) = when (order) {
+			SortOrder.POPULARITY_TODAY -> "popular-24h"
+			SortOrder.POPULARITY_WEEK -> "popular-7d"
+			else -> "popular"
+		}
 	}
 }
