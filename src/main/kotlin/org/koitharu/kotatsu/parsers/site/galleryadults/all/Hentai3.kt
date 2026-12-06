@@ -85,10 +85,15 @@ internal class Hentai3(context: MangaLoaderContext) :
 							append("/tags/")
 							append(it.key)
 						}
-						append("/")
-						append(page.toString())
-						if (order == SortOrder.POPULARITY) {
-							append("?sort=popular")
+						val isPopular = order in POPULAR_ORDERS
+						// The site ignores ?sort=... when the tag path ends with /1.
+						if (page != 1 || !isPopular) {
+							append("/")
+							append(page.toString())
+						}
+						if (isPopular) {
+							append("?sort=")
+							append(getSortKey(order))
 						}
 					} else if (order in POPULAR_ORDERS) {
 						// The home page has only a five-item popular teaser, so use the
