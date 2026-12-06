@@ -94,20 +94,27 @@ internal class Hentai3(context: MangaLoaderContext) :
 		}
 		val doc = webClient.httpGet(url).parseHtml()
 		if (filter.isEmpty()) {
-			// The home page has two blocks: popular (text-center) and newest.
-			// Keep only the one matching the selected sort order.
-			val selector = if (order == SortOrder.POPULARITY) {
-				".listing-container:not(.text-center)"
-			} else {
-				".listing-container.text-center"
-			}
-			doc.selectFirst(selector)?.remove()
+			// The home page has two blocks: a five-item popular teaser and the newest listing.
+			// The site has no paginated popularity list, so keep the full listing for both orders.
+			dropPopularTeaser(doc)
 		}
 		return parseMangaList(doc)
 	}
 
 	override fun parseMangaList(doc: Document): List<Manga> {
 		return super.parseMangaList(doc).distinctBy { it.id }
+	}
+
+	private fun dropPopularTeaser(doc: Document) {
+		// The teaser is inside a 'text-center' listing container; the actual catalog is not.
+		// Removing it keeps the full 25-item page and prevents duplicate ids on it.
+		val catalog = doc.selectFirst(".listing-container:not(.text-center)")
+			?: return
+		doc.select(".listing-container.text-center").forEach { teaser ->
+			if (teaser !== catalog) {
+				teaser.remove()
+			}
+		}
 	}
 
 	override suspend fun getPageUrl(page: MangaPage): String {
